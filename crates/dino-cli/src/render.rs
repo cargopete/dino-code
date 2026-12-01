@@ -197,6 +197,8 @@ pub struct Renderer {
     replaying: bool,
     /// When the current submission started, for the closing line.
     started: Option<std::time::Instant>,
+    /// Turns and time of a run a limit stopped, owed to its wrap-up's line.
+    stopped: Option<(u32, Duration)>,
     spinner: crate::spinner::Spinner,
     /// What the status row shows, shared with the session, which names the model.
     status: Arc<Mutex<crate::spinner::Status>>,
@@ -233,6 +235,7 @@ impl Renderer {
             asked: HashSet::new(),
             replaying: false,
             started: None,
+            stopped: None,
             spinner: crate::spinner::Spinner::new(Arc::clone(&status)),
             status,
             usage: Arc::new(Mutex::new(TokenUsage::default())),
@@ -509,6 +512,26 @@ impl Renderer {
 }
 
 impl Renderer {
+    /// The turns and time to report for a run, counting a stopped run before it.
+    fn whole_run(&mut self, outcome: &RunOutcome, elapsed: Duration) -> (u32, Duration) {
+        let (turns, time) = self.stopped.take().unwrap_or_default();
+        let whole = (turns + outcome.model_turns, time + elapsed);
+        // A cap refusal reads `stopped: ` too, but nothing wraps it up.
+        if outcome.error.is_some() && self.wrap_up_due() {
+            self.stopped = Some(whole);
+        }
+        whole
+    }
+
+    fn wrap_up_due(&self) -> bool {
+        self.status.lock().is_ok_and(|status| {
+            status
+                .meter
+                .as_ref()
+                .is_some_and(|meter| meter.task().wrap_up_due())
+        })
+    }
+
     fn submitted(&mut self, text: &str) -> Result<(), SinkError> {
         self.break_stream()?;
         self.started = Some(std::time::Instant::now());
@@ -662,17 +685,13 @@ impl EventSink for Renderer {
             (None, Some(StopReason::EndTurn)) => style::paint(OK, &ending),
             _ => style::paint(FAINT, &ending),
         };
-        let time = elapsed.map_or_else(String::new, |elapsed| format!(" · {}", duration(elapsed)));
-        let turns = if outcome.model_turns == 1 {
-            "turn"
-        } else {
-            "turns"
-        };
+        let (model_turns, whole) = self.whole_run(outcome, elapsed.unwrap_or_default());
+        let time = elapsed.map_or_else(String::new, |_| format!(" · {}", duration(whole)));
+        let turns = if model_turns == 1 { "turn" } else { "turns" };
         let tail = style::paint(
             FAINT,
             &format!(
-                "{time} · {} {turns} · {}{cost}\n",
-                outcome.model_turns,
+                "{time} · {model_turns} {turns} · {}{cost}\n",
                 describe_usage(usage)
             ),
         );
@@ -1248,12 +1267,18 @@ fn cap(value: &str, max_bytes: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
     use dino_core::session::EventSink as _;
+    use dino_core::session::RunOutcome;
     use dino_protocol::AgentEvent;
+    use dino_protocol::StopReason;
     use dino_protocol::WindowSource;
 
     use super::Renderer;
     use super::context_line;
+    use crate::spend::Meter;
 
     #[test]
     fn a_context_warning_raises_the_flag_auto_compaction_watches() {
@@ -1271,6 +1296,66 @@ mod tests {
             .unwrap();
 
         assert!(full.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_wrap_up_reports_the_whole_run_and_the_next_starts_afresh() {
+        let mut renderer = Renderer::new(false);
+        let meter = metered(&renderer);
+        meter.begin_task("fix it, max $1");
+        assert!(meter.task().admit(1.0, 0.0).is_err());
+        let stopped = RunOutcome {
+            stop_reason: None,
+            model_turns: 100,
+            error: Some("stopped: the task has spent its budget".into()),
+        };
+        let ended = RunOutcome {
+            stop_reason: Some(StopReason::EndTurn),
+            model_turns: 1,
+            error: None,
+        };
+        let seconds = Duration::from_secs;
+
+        assert_eq!(
+            renderer.whole_run(&stopped, seconds(3_600)),
+            (100, seconds(3_600))
+        );
+        meter.task().lift();
+        assert_eq!(
+            renderer.whole_run(&ended, seconds(202)),
+            (101, seconds(3_802))
+        );
+        assert_eq!(renderer.whole_run(&ended, seconds(5)), (1, seconds(5)));
+    }
+
+    #[test]
+    fn a_cap_refusal_does_not_carry_totals_into_the_next_submission() {
+        let mut renderer = Renderer::new(false);
+        let meter = metered(&renderer);
+        meter.begin_task("fix it");
+        let refused = RunOutcome {
+            stop_reason: None,
+            model_turns: 100,
+            error: Some("stopped: this session has spent $2.00 of a $2.00 budget".into()),
+        };
+        let ended = RunOutcome {
+            stop_reason: Some(StopReason::EndTurn),
+            model_turns: 1,
+            error: None,
+        };
+        let seconds = Duration::from_secs;
+
+        renderer.whole_run(&refused, seconds(3_600));
+        meter.begin_task("something unrelated");
+
+        assert_eq!(renderer.whole_run(&ended, seconds(5)), (1, seconds(5)));
+    }
+
+    /// The meter the session hands the renderer.
+    fn metered(renderer: &Renderer) -> Arc<Meter> {
+        let meter = Arc::new(Meter::new(None));
+        renderer.status_handle().lock().unwrap().meter = Some(Arc::clone(&meter));
+        meter
     }
 
     /// Another test may have turned colour on for the whole process.

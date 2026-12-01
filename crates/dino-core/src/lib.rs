@@ -770,6 +770,13 @@ where
         std::mem::replace(&mut self.session, session)
     }
 
+    /// Turns the latest run started, including one that ended in an error but
+    /// not one whose request a budget refused.
+    #[must_use]
+    pub fn turns_started(&self) -> u32 {
+        self.turns_started
+    }
+
     pub fn tools(&self) -> &T {
         &self.tools
     }
@@ -799,6 +806,10 @@ where
     ) -> Result<RunResult, AgentError> {
         self.turns_started = 0;
         let outcome = self.drive(user_message.into(), cancel).await;
+        // A refused request was never sent, so it was not a turn.
+        if matches!(outcome, Err(AgentError::Model(ModelError::Budget(_)))) {
+            self.turns_started = self.turns_started.saturating_sub(1);
+        }
         let record = match &outcome {
             Ok(result) => RunOutcome {
                 stop_reason: Some(result.stop_reason),

@@ -348,6 +348,16 @@ impl Task {
             .and_then(|running| running.stopped.clone())
     }
 
+    /// Whether a limit stopped the task and its wrap-up is still to come.
+    #[must_use]
+    pub fn wrap_up_due(&self) -> bool {
+        self.state.lock().is_ok_and(|state| {
+            state
+                .as_ref()
+                .is_some_and(|running| running.stopped.is_some() && !running.lifted)
+        })
+    }
+
     /// Stops enforcing the limits, for the one request that says what is left.
     pub fn lift(&self) {
         if let Ok(mut state) = self.state.lock()
@@ -376,6 +386,7 @@ pub async fn wrap_up<S: ModelSession>(
     reason: &str,
     cancel: &CancellationToken,
 ) -> Option<RunResult> {
+    let before = agent.turns_started();
     meter.task().lift();
     agent.set_keep_going(false);
     let was_planning = planning.swap(true, Ordering::Relaxed);
@@ -389,7 +400,9 @@ pub async fn wrap_up<S: ModelSession>(
         )
         .await;
     planning.store(was_planning, Ordering::Relaxed);
-    result.ok()
+    let mut run = result.ok()?;
+    run.model_turns += before;
+    Some(run)
 }
 
 /// A command to run when a task ends, for a task that ran at least `after`.
@@ -573,6 +586,61 @@ mod tests {
         assert!(note.contains("Stop S0; Meet the gate"), "{note}");
         assert!(note.contains("git log HEAD..origin/main"), "{note}");
         assert!(note.contains("stop and tell the person"), "{note}");
+    }
+
+    /// Refuses its first request for the budget, then answers.
+    struct OverBudgetOnce {
+        profile: dino_protocol::ModelProfile,
+        refused: bool,
+    }
+
+    impl ModelSession for OverBudgetOnce {
+        fn profile(&self) -> &dino_protocol::ModelProfile {
+            &self.profile
+        }
+
+        fn next(
+            &mut self,
+            _input: dino_protocol::TurnInput,
+        ) -> dino_model::ModelFuture<'_, dino_model::ModelEventStream> {
+            let first = !std::mem::replace(&mut self.refused, true);
+            Box::pin(async move {
+                if first {
+                    return Err(dino_model::ModelError::Budget("stopped: spent".into()));
+                }
+                let finished = dino_protocol::ModelEvent::Finished {
+                    reason: StopReason::EndTurn,
+                };
+                Ok(Box::pin(futures_util::stream::iter([Ok(finished)]))
+                    as dino_model::ModelEventStream)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_wrap_up_counts_the_stopped_runs_turns() {
+        let session = OverBudgetOnce {
+            profile: dino_model::builtin_profile("kimi-k3.1-pro").unwrap(),
+            refused: false,
+        };
+        let mut agent = Agent::new(
+            session,
+            ToolSet::new(Vec::new()).unwrap(),
+            dino_core::AgentConfig::default(),
+        );
+        assert!(agent.run("go").await.is_err());
+
+        let run = wrap_up(
+            &mut agent,
+            &Meter::new(None),
+            &AtomicBool::new(false),
+            "spent",
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(run.model_turns, 1);
     }
 
     fn limits(message: &str) -> Option<Limits> {
