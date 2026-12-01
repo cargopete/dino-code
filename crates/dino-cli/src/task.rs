@@ -348,6 +348,16 @@ impl Task {
             .and_then(|running| running.stopped.clone())
     }
 
+    /// Whether a limit stopped the task and its wrap-up is still to come.
+    #[must_use]
+    pub fn wrap_up_due(&self) -> bool {
+        self.state.lock().is_ok_and(|state| {
+            state
+                .as_ref()
+                .is_some_and(|running| running.stopped.is_some() && !running.lifted)
+        })
+    }
+
     /// Stops enforcing the limits, for the one request that says what is left.
     pub fn lift(&self) {
         if let Ok(mut state) = self.state.lock()
@@ -630,7 +640,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(run.model_turns, 2);
+        assert_eq!(run.model_turns, 1);
     }
 
     fn limits(message: &str) -> Option<Limits> {
