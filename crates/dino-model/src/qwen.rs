@@ -299,11 +299,17 @@ impl QwenSession {
         }
         // Reasoning is most of what a thinking model writes, so replaying it
         // all would fill a self-hosted context window in a few turns. It goes
-        // back only when the profile asks the template to preserve it.
-        let vllm = self.config.profile.chat_server == ChatServer::Vllm;
-        let replay_reasoning = vllm
-            && matches!(self.config.profile.reasoning, ReasoningSupport::Toggle)
-            && self.config.preserve_thinking;
+        // back only when the profile asks the template to preserve it, or
+        // when Moonshot's thinking, and so its preservation, cannot be turned off.
+        let profile = &self.config.profile;
+        let replay_reasoning = match profile.chat_server {
+            ChatServer::Vllm => {
+                matches!(profile.reasoning, ReasoningSupport::Toggle)
+                    && self.config.preserve_thinking
+            }
+            ChatServer::Moonshot => profile.reasoning == ReasoningSupport::ProviderManaged,
+            ChatServer::DashScope | ChatServer::Ollama => false,
+        };
         messages.extend(history.iter().map(|message| {
             let mut message = message.clone();
             if !replay_reasoning {
@@ -1741,6 +1747,26 @@ mod tests {
     }
 
     #[test]
+    fn an_always_thinking_kimi_is_sent_no_thinking_or_sampling_controls() {
+        let profile = crate::builtin_profile("kimi-k2.7-code").unwrap();
+        let mut config = QwenConfig::new("https://api.moonshot.ai/v1", profile);
+        config.thinking_budget = Some(4_096);
+        let body = QwenSession::new(config).unwrap().request_body(&[]).unwrap();
+
+        assert_eq!(body["model"], "kimi-k2.7-code");
+        for other in [
+            "reasoning_effort",
+            "thinking",
+            "thinking_budget",
+            "enable_thinking",
+            "temperature",
+            "top_p",
+        ] {
+            assert!(!body.contains_key(other), "sent {other}");
+        }
+    }
+
+    #[test]
     fn an_effort_the_profile_does_not_list_is_refused() {
         let refused = |key: &str, effort: ReasoningEffort| {
             let profile = crate::builtin_profile(key).unwrap();
@@ -1755,6 +1781,7 @@ mod tests {
         assert!(refused("kimi-k3.1-pro", ReasoningEffort::Max));
         assert!(refused("qwen3.7-plus", ReasoningEffort::Low));
         assert!(!refused("kimi-k3.1-pro", ReasoningEffort::Low));
+        assert!(refused("kimi-k2.7-code", ReasoningEffort::Low));
     }
 
     #[test]
@@ -1784,6 +1811,11 @@ mod tests {
 
         assert_eq!(replayed("qwen3.8-27b"), None);
         assert_eq!(replayed("qwen3.6-27b"), Some(json!("the bug is in wrap")));
+        assert_eq!(replayed("kimi-k3.1-pro"), None);
+        assert_eq!(
+            replayed("kimi-k2.7-code"),
+            Some(json!("the bug is in wrap"))
+        );
     }
 
     #[test]

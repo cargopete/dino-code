@@ -345,9 +345,9 @@ CI and evals.
   config file, or `--effort` on a session or `dino eval`, sets `none`, `low`,
   `medium`, `high`, `xhigh` or `max` on Kimi, Claude and GPT. A level the model
   does not list is an error naming those it does; a fallback without it keeps
-  its own default. Unset leaves each model's default: low for Kimi and Haiku,
-  measured to keep their scores at about half the cost, the provider's for the
-  rest; an eval records the effort used with every run.
+  its own default. Unset leaves each model's default: low for Kimi K3.1 Pro
+  and Haiku, measured to keep their scores at about half the cost, the
+  provider's for the rest; an eval records the effort used with every run.
 - **A session log, and a way to read it back.** Append-only JSONL holding what
   you asked, the proposed action, the decision, the execution and the result.
   `dino replay` renders a past session through the same renderer the live one
@@ -659,6 +659,7 @@ substring. An adapter may expose less than a model can do and never more.
 | Key | Provider | Model | Status |
 |---|---|---|---|
 | `kimi-k3.1-pro` | Qwen Chat Completions (Moonshot) | `kimi-k3.1-pro` | **default**, development, hosted |
+| `kimi-k2.7-code` | Qwen Chat Completions (Moonshot) | `kimi-k2.7-code` | development, hosted |
 | `qwen3.8-27b` | Qwen Chat Completions | `qwen3.8-27b` | development |
 | `qwen3.7-max` | Qwen Chat Completions (DashScope) | `qwen3.7-max` | development, hosted |
 | `terra` | OpenAI Responses | `gpt-5.6-terra` | development |
@@ -682,9 +683,10 @@ which also says when Sonnet 5.5 is the better choice. It has an endpoint of its 
 `https://api.moonshot.ai/v1`, and its key in `MOONSHOT_API_KEY`; `grok-4.7`
 likewise has `https://api.x.ai/v1` and `XAI_API_KEY`. `api_base` and
 `QWEN_API_KEY` never apply to them, so neither key can reach another provider.
-Kimi runs at low effort unless something sets another, having matched the
-provider's default score at half the cost per passed task (#195); `--effort high`
-gives the old behaviour back.
+`kimi-k2.7-code` shares that endpoint and key; it always thinks and offers no
+effort setting. `kimi-k3.1-pro` runs at low effort unless something sets
+another, having matched the provider's default score at half the cost per
+passed task (#195); `--effort high` gives the old behaviour back.
 
 `qwen3.8-27b` is the open-weight choice: anyone can serve exactly the model
 the corpus measured. It has no endpoint of its own. Give it
