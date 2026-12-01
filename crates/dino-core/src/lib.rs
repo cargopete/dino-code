@@ -770,6 +770,12 @@ where
         std::mem::replace(&mut self.session, session)
     }
 
+    /// Turns the latest run started, including one that ended in an error.
+    #[must_use]
+    pub fn turns_started(&self) -> u32 {
+        self.turns_started
+    }
+
     pub fn tools(&self) -> &T {
         &self.tools
     }
