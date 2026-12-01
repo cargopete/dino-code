@@ -511,7 +511,7 @@ pub struct HostedEndpoint {
 #[must_use]
 pub fn hosted_endpoint(key: &str) -> Option<HostedEndpoint> {
     let (provider, api_base, key_variable) = match key {
-        "kimi-k3.1-pro" => (
+        "kimi-k3.1-pro" | "kimi-k2.7-code" => (
             "Moonshot",
             "https://api.moonshot.ai/v1",
             Some("MOONSHOT_API_KEY"),
@@ -559,6 +559,7 @@ pub fn builtin_profiles() -> Vec<ModelProfile> {
         deepseek_v4_pro(),
         glm_5_3(),
         kimi_k3_1_pro(),
+        kimi_k2_7_code(),
         grok_4_7(),
         qwen3_8b(),
     ]
@@ -916,6 +917,19 @@ fn kimi_k3_1_pro() -> ModelProfile {
     }
 }
 
+/// Window, image input, always-on thinking and list prices from
+/// <https://www.kimi.ai/resources/kimi-k2-7-code>, read 2026-12-01.
+/// **Prices not measured.** No cache-write price is listed.
+fn kimi_k2_7_code() -> ModelProfile {
+    ModelProfile {
+        display_name: "Kimi K2.7 Code (Moonshot)".into(),
+        reasoning: ReasoningSupport::ProviderManaged,
+        chat_server: ChatServer::Moonshot,
+        price: Some(Pricing::new(0.95, 0.19, 4.00)),
+        ..dashscope("kimi-k2.7-code", "", 262_144, true)
+    }
+}
+
 fn grok_4_7() -> ModelProfile {
     ModelProfile {
         display_name: "Grok 4.7 (xAI)".into(),
@@ -1057,7 +1071,7 @@ mod tests {
             .map(|profile| profile.key.as_str())
             .collect::<HashSet<_>>();
         assert_eq!(unique_keys.len(), all.len());
-        assert_eq!(all.len(), 22);
+        assert_eq!(all.len(), 23);
         assert!(builtin_profile(DEFAULT_PROFILE).is_some());
     }
 
@@ -1077,12 +1091,15 @@ mod tests {
             ("claude-haiku-5.5", 0.10, 0.01, 0.50),
             ("qwen3.7-max", 2.50, 0.50, 7.50),
             ("kimi-k3.1-pro", 2.00, 0.20, 10.00),
+            ("kimi-k2.7-code", 0.95, 0.19, 4.00),
             ("grok-4.7", 2.00, 0.50, 6.00),
         ]
         .map(|(key, input, cached, output)| (key.to_owned(), input, cached, output));
         assert_eq!(priced, expected);
         let kimi = builtin_profile("kimi-k3.1-pro").and_then(|profile| profile.price);
         assert_eq!(kimi.and_then(|price| price.cache_write), Some(2.00));
+        let code = builtin_profile("kimi-k2.7-code").and_then(|profile| profile.price);
+        assert_eq!(code.and_then(|price| price.cache_write), None);
         for (key, write) in [
             ("claude-opus-5.5", 5.00),
             ("claude-sonnet-5.5", 2.50),
@@ -1102,11 +1119,15 @@ mod tests {
 
     #[test]
     fn hosted_endpoints_belong_to_chat_profiles() {
-        for key in ["kimi-k3.1-pro", "grok-4.7"] {
+        for key in ["kimi-k3.1-pro", "kimi-k2.7-code", "grok-4.7"] {
             let profile = builtin_profile(key).expect("a built-in profile");
             assert_eq!(profile.provider, ProviderKind::Qwen, "{key}");
             assert!(hosted_endpoint(key).is_some(), "{key}");
         }
+        assert_eq!(
+            hosted_endpoint("kimi-k2.7-code"),
+            hosted_endpoint("kimi-k3.1-pro")
+        );
         assert_eq!(hosted_endpoint("qwen3.7-max"), None);
         let local = hosted_endpoint("qwen3.6-35b-a3b-abliterated").unwrap();
         assert_eq!(local.key_variable, None);
