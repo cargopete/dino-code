@@ -120,7 +120,11 @@ impl QwenSession {
                 ReasoningSupport::Effort(efforts) => efforts.contains(&effort),
                 _ => false,
             };
-            if !offered || config.profile.chat_server != ChatServer::Moonshot {
+            let named = matches!(
+                config.profile.chat_server,
+                ChatServer::Moonshot | ChatServer::DeepSeek
+            );
+            if !offered || !named {
                 return Err(ModelError::Configuration(format!(
                     "{} does not offer {effort} reasoning effort",
                     config.profile.display_name
@@ -308,7 +312,7 @@ impl QwenSession {
                     && self.config.preserve_thinking
             }
             ChatServer::Moonshot => profile.reasoning == ReasoningSupport::ProviderManaged,
-            ChatServer::DashScope | ChatServer::Ollama => false,
+            ChatServer::DashScope | ChatServer::DeepSeek | ChatServer::Ollama => false,
         };
         messages.extend(history.iter().map(|message| {
             let mut message = message.clone();
@@ -336,7 +340,7 @@ impl QwenSession {
         match self.config.profile.chat_server {
             ChatServer::Vllm => self.insert_vllm_controls(&mut body),
             ChatServer::DashScope => self.insert_dashscope_controls(&mut body),
-            ChatServer::Moonshot => self.insert_moonshot_controls(&mut body),
+            ChatServer::Moonshot | ChatServer::DeepSeek => self.insert_moonshot_controls(&mut body),
             ChatServer::Ollama => self.insert_ollama_controls(&mut body),
         }
         if !self.config.tools.is_empty() {
@@ -1782,6 +1786,23 @@ mod tests {
         assert!(refused("qwen3.7-plus", ReasoningEffort::Low));
         assert!(!refused("kimi-k3.1-pro", ReasoningEffort::Low));
         assert!(refused("kimi-k2.7-code", ReasoningEffort::Low));
+        assert!(refused("deepseek-flash", ReasoningEffort::Medium));
+        assert!(!refused("deepseek-flash", ReasoningEffort::Max));
+    }
+
+    #[test]
+    fn deepseek_takes_moonshot_thinking_controls() {
+        let body = |effort| {
+            let profile = crate::builtin_profile("deepseek-flash").unwrap();
+            let mut config = QwenConfig::new("https://api.deepseek.com/v1", profile);
+            config.reasoning_effort = Some(effort);
+            QwenSession::new(config).unwrap().request_body(&[]).unwrap()
+        };
+        assert_eq!(body(ReasoningEffort::Low)["reasoning_effort"], "low");
+        assert_eq!(
+            body(ReasoningEffort::None)["thinking"],
+            json!({"type": "disabled"})
+        );
     }
 
     #[test]
