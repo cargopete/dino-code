@@ -517,6 +517,11 @@ pub fn hosted_endpoint(key: &str) -> Option<HostedEndpoint> {
             Some("MOONSHOT_API_KEY"),
         ),
         "grok-4.7" => ("xAI", "https://api.x.ai/v1", Some("XAI_API_KEY")),
+        "deepseek-flash" => (
+            "DeepSeek",
+            "https://api.deepseek.com/v1",
+            Some("DEEPSEEK_API_KEY"),
+        ),
         "qwen3.6-35b-a3b-abliterated" => ("Ollama", "http://127.0.0.1:11434/v1", None),
         _ => return None,
     };
@@ -560,6 +565,7 @@ pub fn builtin_profiles() -> Vec<ModelProfile> {
         glm_5_3(),
         kimi_k3_1_pro(),
         kimi_k2_7_code(),
+        deepseek_flash(),
         grok_4_7(),
         qwen3_8b(),
     ]
@@ -930,6 +936,24 @@ fn kimi_k2_7_code() -> ModelProfile {
     }
 }
 
+/// From <https://api-docs.deepseek.com/quick_start/pricing>, read 2026-12-02:
+/// the peak rate, twice the off-peak one. Efforts are those `/models` lists.
+fn deepseek_flash() -> ModelProfile {
+    ModelProfile {
+        display_name: "DeepSeek V4.1 Flash".into(),
+        max_output_tokens: Some(393_216),
+        reasoning: ReasoningSupport::Effort(vec![
+            ReasoningEffort::None,
+            ReasoningEffort::Low,
+            ReasoningEffort::High,
+            ReasoningEffort::Max,
+        ]),
+        chat_server: ChatServer::DeepSeek,
+        price: Some(Pricing::new(0.30, 0.006, 1.20)),
+        ..dashscope("deepseek-flash", "", 1_048_576, true)
+    }
+}
+
 fn grok_4_7() -> ModelProfile {
     ModelProfile {
         display_name: "Grok 4.7 (xAI)".into(),
@@ -1071,7 +1095,7 @@ mod tests {
             .map(|profile| profile.key.as_str())
             .collect::<HashSet<_>>();
         assert_eq!(unique_keys.len(), all.len());
-        assert_eq!(all.len(), 23);
+        assert_eq!(all.len(), 24);
         assert!(builtin_profile(DEFAULT_PROFILE).is_some());
     }
 
@@ -1092,6 +1116,7 @@ mod tests {
             ("qwen3.7-max", 2.50, 0.50, 7.50),
             ("kimi-k3.1-pro", 2.00, 0.20, 10.00),
             ("kimi-k2.7-code", 0.95, 0.19, 4.00),
+            ("deepseek-flash", 0.30, 0.006, 1.20),
             ("grok-4.7", 2.00, 0.50, 6.00),
         ]
         .map(|(key, input, cached, output)| (key.to_owned(), input, cached, output));
@@ -1119,7 +1144,12 @@ mod tests {
 
     #[test]
     fn hosted_endpoints_belong_to_chat_profiles() {
-        for key in ["kimi-k3.1-pro", "kimi-k2.7-code", "grok-4.7"] {
+        for key in [
+            "kimi-k3.1-pro",
+            "kimi-k2.7-code",
+            "grok-4.7",
+            "deepseek-flash",
+        ] {
             let profile = builtin_profile(key).expect("a built-in profile");
             assert_eq!(profile.provider, ProviderKind::Qwen, "{key}");
             assert!(hosted_endpoint(key).is_some(), "{key}");

@@ -660,6 +660,7 @@ substring. An adapter may expose less than a model can do and never more.
 |---|---|---|---|
 | `kimi-k3.1-pro` | Qwen Chat Completions (Moonshot) | `kimi-k3.1-pro` | **default**, development, hosted |
 | `kimi-k2.7-code` | Qwen Chat Completions (Moonshot) | `kimi-k2.7-code` | development, hosted |
+| `deepseek-flash` | Qwen Chat Completions (DeepSeek) | `deepseek-flash` | development, hosted |
 | `qwen3.8-27b` | Qwen Chat Completions | `qwen3.8-27b` | development |
 | `qwen3.7-max` | Qwen Chat Completions (DashScope) | `qwen3.7-max` | development, hosted |
 | `terra` | OpenAI Responses | `gpt-5.6-terra` | development |
@@ -687,6 +688,8 @@ likewise has `https://api.x.ai/v1` and `XAI_API_KEY`. `api_base` and
 effort setting. `kimi-k3.1-pro` runs at low effort unless something sets
 another, having matched the provider's default score at half the cost per
 passed task (#195); `--effort high` gives the old behaviour back.
+`deepseek-flash` has `https://api.deepseek.com/v1` and `DEEPSEEK_API_KEY`, and
+takes Kimi's effort controls: `none`, `low`, `high` or `max`.
 
 `qwen3.8-27b` is the open-weight choice: anyone can serve exactly the model
 the corpus measured. It has no endpoint of its own. Give it
