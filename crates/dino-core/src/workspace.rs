@@ -163,8 +163,10 @@ impl WorkspaceRoot {
                 rest
             };
         }
-        if relative.as_os_str().is_empty()
-            || relative.is_absolute()
+        if relative.as_os_str().is_empty() {
+            return Err(ToolError::new("path is empty; name a file or directory"));
+        }
+        if relative.is_absolute()
             || relative.components().any(|component| {
                 matches!(
                     component,
@@ -173,9 +175,48 @@ impl WorkspaceRoot {
             })
         {
             return Err(ToolError::new(format!(
-                "path must be relative and remain inside the workspace: {path}"
+                "path is outside the workspace: {path} (paths must be relative and remain \
+                 inside the workspace); start the run with the file inside it, or pass its \
+                 text in the prompt"
             )));
         }
         Ok(relative)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal(path: &str) -> String {
+        let root = WorkspaceRoot::new(env!("CARGO_MANIFEST_DIR")).unwrap();
+        root.resolve_file(path).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn an_outside_path_is_refused_with_a_way_to_proceed() {
+        let absolute = std::env::temp_dir().join("brief.md");
+        for path in [absolute.to_str().unwrap(), "../brief.md"] {
+            let said = refusal(path);
+            assert!(
+                said.contains(&format!("path is outside the workspace: {path}")),
+                "said: {said}"
+            );
+            assert!(
+                said.contains(
+                    "start the run with the file inside it, or pass its text in the prompt"
+                ),
+                "said: {said}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_path_is_refused_as_empty() {
+        let said = refusal("");
+        assert!(
+            said.contains("path is empty; name a file or directory"),
+            "said: {said}"
+        );
     }
 }
